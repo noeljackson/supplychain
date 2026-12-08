@@ -37,8 +37,14 @@ func TestLoadRejectsInvalidLockfilePatterns(t *testing.T) {
 		`"a/../Cargo.lock"`:              "clean path inside the target",
 		`"deployments\\\\x.Cargo.lock"`:  "forward-slash",
 		`"deployments/[.Cargo.lock"`:     "invalid pattern",
-		`"deployments/x.lock"`:           "must end in .<format>",
-		`"x.Cargo.lock", "x.Cargo.lock"`: "duplicate pattern",
+		`"deployments/x.lock"`:                                "must end in .<format>",
+		`"unknown.lock:deployments/x.lock"`:                   "unknown lockfile format",
+		`"requirements.txt:"`:                                 "clean path inside the target",
+		`"requirements.txt:/etc/requirements.lock"`:           "clean path inside the target",
+		`"requirements.txt:../requirements.lock"`:             "clean path inside the target",
+		`"requirements.txt:a:b.lock"`:                         "clean path inside the target",
+		`"x.Cargo.lock", "x.Cargo.lock"`:                      "duplicate pattern",
+		`"x.Cargo.lock", "Cargo.lock:x.Cargo.lock"`:           "duplicate pattern",
 	} {
 		t.Run(pattern, func(t *testing.T) {
 			repo := initPolicyRepo(t)
@@ -53,10 +59,12 @@ func TestLoadRejectsInvalidLockfilePatterns(t *testing.T) {
 
 func TestResolveLockfilesExpandsPatternsToTrackedFiles(t *testing.T) {
 	repo := initPolicyRepo(t)
-	writePolicy(t, repo, lockfilePolicy(`"deployments/docker/*.Cargo.lock", "images/web.package-lock.json"`))
+	writePolicy(t, repo, lockfilePolicy(`"deployments/docker/*.Cargo.lock", "images/web.package-lock.json", "requirements.txt:libs/sdk-python/requirements*.lock"`))
 	writeTracked(t, repo, "deployments/docker/derp.Cargo.lock", "version = 3\n")
 	writeTracked(t, repo, "deployments/docker/mesh.Cargo.lock", "version = 3\n")
 	writeTracked(t, repo, "images/web.package-lock.json", "{}\n")
+	writeTracked(t, repo, "libs/sdk-python/requirements.lock", "anyio==4.16.0\n")
+	writeTracked(t, repo, "libs/sdk-python/requirements-build.lock", "hatchling==1.27.0\n")
 	loaded, err := Load(repo, "", policyNow)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +77,8 @@ func TestResolveLockfilesExpandsPatternsToTrackedFiles(t *testing.T) {
 		{Format: "Cargo.lock", Path: filepath.Join(repo, "deployments/docker/derp.Cargo.lock")},
 		{Format: "Cargo.lock", Path: filepath.Join(repo, "deployments/docker/mesh.Cargo.lock")},
 		{Format: "package-lock.json", Path: filepath.Join(repo, "images/web.package-lock.json")},
+		{Format: "requirements.txt", Path: filepath.Join(repo, "libs/sdk-python/requirements-build.lock")},
+		{Format: "requirements.txt", Path: filepath.Join(repo, "libs/sdk-python/requirements.lock")},
 	}
 	if len(lockfiles) != len(want) {
 		t.Fatalf("ResolveLockfiles() = %+v, want %+v", lockfiles, want)
