@@ -81,13 +81,17 @@ policy names it:
   "schema_version": 1,
   "advisories": {"minimum_severity": "high", "only_fixed": true},
   "exceptions": [],
-  "lockfiles": ["deployments/docker/*.Cargo.lock"]
+  "lockfiles": [
+    "deployments/docker/*.Cargo.lock",
+    "requirements.txt:libs/sdk-python/requirements*.lock"
+  ]
 }
 ```
 
-Each entry is a target-relative pattern (`*`, `?` and `[...]` within one path
-segment). Its file name must be the format name or end in `.<format>`, which
-says how the file is parsed: `Cargo.lock`, `package-lock.json`,
+Each entry is either a target-relative pattern (`*`, `?` and `[...]` within one
+path segment) whose file name is the format name or ends in `.<format>`, or an
+explicit `<format>:<pattern>` entry when the file name does not end in the
+format name. Supported formats are: `Cargo.lock`, `package-lock.json`,
 `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `go.mod`, `requirements.txt`,
 `poetry.lock`, `Pipfile.lock`, `uv.lock`, `Gemfile.lock`, `composer.lock`,
 `pom.xml` or `gradle.lockfile`. The named lockfiles fail closed:

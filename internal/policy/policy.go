@@ -57,9 +57,10 @@ type Document struct {
 	Exceptions    []Exception    `json:"exceptions"`
 	// Lockfiles names lockfiles the OSV advisory check must read although
 	// their names are not the standard ones, e.g. image lockfiles such as
-	// "deployments/docker/*.Cargo.lock". Each entry is a target-relative
-	// pattern (path.Match syntax per segment) whose file name ends in
-	// ".<format>" or is "<format>", for a format in LockfileFormats.
+	// "deployments/docker/*.Cargo.lock" or explicit format-prefixed patterns
+	// such as "requirements.txt:libs/sdk-python/requirements*.lock". Each entry
+	// is either "<pattern>" (whose file name ends in ".<format>" or is
+	// "<format>") or "<format>:<pattern>", for a format in LockfileFormats.
 	Lockfiles []string `json:"lockfiles,omitempty"`
 }
 
@@ -71,6 +72,15 @@ var LockfileFormats = []string{
 	"Gemfile.lock", "composer.lock", "pom.xml", "gradle.lockfile",
 }
 
+func isLockfileFormat(name string) bool {
+	for _, format := range LockfileFormats {
+		if name == format {
+			return true
+		}
+	}
+	return false
+}
+
 // lockfileFormat returns the format a lockfile name declares, or "".
 func lockfileFormat(name string) string {
 	for _, format := range LockfileFormats {
@@ -79,6 +89,14 @@ func lockfileFormat(name string) string {
 		}
 	}
 	return ""
+}
+
+// splitLockfileEntry parses either "<pattern>" or "<format>:<pattern>".
+func splitLockfileEntry(entry string) (format, pattern string, explicit bool) {
+	if i := strings.IndexByte(entry, ':'); i >= 0 {
+		return entry[:i], entry[i+1:], true
+	}
+	return lockfileFormat(path.Base(entry)), entry, false
 }
 
 type Loaded struct {
@@ -270,20 +288,30 @@ func validate(document Document, now time.Time) error {
 
 func validateLockfiles(patterns []string) error {
 	seen := make(map[string]struct{}, len(patterns))
-	for i, pattern := range patterns {
+	for i, entry := range patterns {
 		prefix := fmt.Sprintf("source policy lockfile %d", i)
-		clean := path.Clean(pattern)
-		switch {
-		case pattern == "" || strings.ContainsRune(pattern, '\\'):
+		if entry == "" || strings.ContainsRune(entry, '\\') {
 			return fmt.Errorf("%s: must be a non-empty forward-slash path", prefix)
-		case path.IsAbs(pattern) || clean != pattern || clean == ".." || strings.HasPrefix(clean, "../"):
+		}
+		format, pattern, explicit := splitLockfileEntry(entry)
+		if explicit {
+			if !isLockfileFormat(format) {
+				return fmt.Errorf("%s: unknown lockfile format %q; must be one of %s",
+					prefix, format, strings.Join(LockfileFormats, ", "))
+			}
+			if pattern == "" || strings.ContainsRune(pattern, ':') {
+				return fmt.Errorf("%s: must be a clean path inside the target", prefix)
+			}
+		}
+		clean := path.Clean(pattern)
+		if path.IsAbs(pattern) || clean != pattern || clean == ".." || strings.HasPrefix(clean, "../") {
 			return fmt.Errorf("%s: must be a clean path inside the target", prefix)
 		}
 		if _, err := path.Match(pattern, ""); err != nil {
 			return fmt.Errorf("%s: invalid pattern: %w", prefix, err)
 		}
-		if lockfileFormat(path.Base(pattern)) == "" {
-			return fmt.Errorf("%s: file name must end in .<format> for one of %s",
+		if !explicit && format == "" {
+			return fmt.Errorf("%s: file name must end in .<format> (or use <format>:<pattern>) for one of %s",
 				prefix, strings.Join(LockfileFormats, ", "))
 		}
 		if _, duplicate := seen[pattern]; duplicate {
@@ -306,13 +334,14 @@ func (loaded Loaded) ResolveLockfiles(target string) ([]osv.Lockfile, error) {
 		return nil, err
 	}
 	var lockfiles []osv.Lockfile
-	for _, pattern := range loaded.Document.Lockfiles {
+	for _, entry := range loaded.Document.Lockfiles {
+		format, pattern, _ := splitLockfileEntry(entry)
 		matches, err := filepath.Glob(filepath.Join(targetAbs, filepath.FromSlash(pattern)))
 		if err != nil {
-			return nil, fmt.Errorf("source policy lockfile %q: %w", pattern, err)
+			return nil, fmt.Errorf("source policy lockfile %q: %w", entry, err)
 		}
 		if len(matches) == 0 {
-			return nil, fmt.Errorf("source policy lockfile %q matches no file", pattern)
+			return nil, fmt.Errorf("source policy lockfile %q matches no file", entry)
 		}
 		sort.Strings(matches)
 		for _, match := range matches {
@@ -332,7 +361,7 @@ func (loaded Loaded) ResolveLockfiles(target string) ([]osv.Lockfile, error) {
 				return nil, err
 			}
 			lockfiles = append(lockfiles, osv.Lockfile{
-				Format: lockfileFormat(filepath.Base(match)),
+				Format: format,
 				Path:   match,
 			})
 		}
